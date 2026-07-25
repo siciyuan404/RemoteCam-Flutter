@@ -554,9 +554,18 @@ class _CameraScreenState extends State<CameraScreen> {
         }
       },
       child: SizedBox.expand(
-        child: FittedBox(
-          fit: BoxFit.cover,
-          child: Texture(textureId: _textureId),
+        child: ClipRect(
+          child: FittedBox(
+            fit: BoxFit.cover,
+            child: SizedBox(
+              // Texture has no intrinsic size; FittedBox needs a concrete
+              // child size to scale. Without this, Texture reports 0x0 and
+              // the preview renders as a black rectangle.
+              width: 1280,
+              height: 720,
+              child: Texture(textureId: _textureId),
+            ),
+          ),
         ),
       ),
     );

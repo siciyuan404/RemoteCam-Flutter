@@ -210,6 +210,7 @@ class CamEngine(
                 if (cont.context.isActive) cont.resume(session)
             }
             override fun onConfigureFailed(session: CameraCaptureSession) {
+                Log.e("camengine", "session onConfigureFailed")
                 val exc = RuntimeException("camera session configuration failed")
                 if (cont.context.isActive) cont.resumeWithException(exc)
             }
@@ -373,7 +374,13 @@ class CamEngine(
             targets.add(imageReader.surface)
         }
 
-        try { session = createCaptureSession(camera, targets, cameraHandler) } catch (e: Exception) { return }
+        try {
+            session = createCaptureSession(camera, targets, cameraHandler)
+            Log.d("camengine", "session created with ${targets.size} targets (preview=$showLiveSurface, format=$streamFormat, ${resW}x$resH)")
+        } catch (e: Exception) {
+            Log.e("camengine", "session creation failed: ${e.message}", e)
+            return
+        }
 
         captureRequestBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
         targets.forEach { captureRequestBuilder!!.addTarget(it) }
