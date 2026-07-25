@@ -389,7 +389,14 @@ class _CameraScreenState extends State<CameraScreen> {
     const fpsOptions = [24, 30, 60];
     final currentFps = appState.targetFps;
 
-    // --- Camera facing switch (moved to floating button on preview) ---
+    // --- Current camera facing (for the front/back switch button) ---
+    final currentSensor = camData.sensors.firstWhere(
+      (s) => s.cameraId == camData.sensorSelected.cameraId,
+      orElse: () => camData.sensors.first,
+    );
+    final isFront = currentSensor.lensFacing == 1;
+    final hasOppositeFacing = camData.sensors.any(
+        (s) => s.lensFacing != currentSensor.lensFacing);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -410,6 +417,31 @@ class _CameraScreenState extends State<CameraScreen> {
                 ),
               ),
               const SizedBox(width: 4),
+
+              // Explicit front/back camera switch button.
+              // Jumps directly to the opposite facing when available;
+              // otherwise cycles through cameras of the current facing.
+              if (camData.sensors.length > 1) ...[
+                Tooltip(
+                  message: isFront ? 'Switch to back camera' : 'Switch to front camera',
+                  child: IconButton.filledTonal(
+                    onPressed: () async {
+                      if (hasOppositeFacing) {
+                        final targetFacing = isFront ? 0 : 1;
+                        final switched = await RemoteCamChannel
+                            .switchToCameraByFacing(targetFacing);
+                        if (!switched) {
+                          await RemoteCamChannel.switchToNextCamera();
+                        }
+                      } else {
+                        await RemoteCamChannel.switchToNextCamera();
+                      }
+                    },
+                    icon: Icon(isFront ? Icons.camera_rear : Icons.camera_front),
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
 
               // Aspect ratio chips
               if (availableRatios.length > 1) ...[

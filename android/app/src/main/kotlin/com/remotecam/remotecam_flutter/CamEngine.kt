@@ -309,12 +309,23 @@ class CamEngine(
         val showLiveSurface = preview && !insidePause && previewSurface != null
         isShowingPreview = showLiveSurface
 
-        // Update the SurfaceTexture's default buffer size to match the camera
-        // output resolution. Without this, the camera framework cannot deliver
-        // frames to the preview Surface and the Flutter Texture stays blank.
+        // Update the SurfaceTexture's default buffer size to a resolution
+        // supported for PRIV (SurfaceTexture) output. Using the JPEG output
+        // size here fails on many devices because SurfaceTexture supports a
+        // different size set than ImageReader(JPEG). We pick the closest one.
         if (showLiveSurface) {
             try {
-                previewSurfaceTexture?.setDefaultBufferSize(resW, resH)
+                val previewSizes = characteristics
+                    .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
+                    .getOutputSizes(android.graphics.SurfaceTexture::class.java)
+                val best = previewSizes?.minByOrNull {
+                    Math.abs(it.width - resW) + Math.abs(it.height - resH)
+                }
+                if (best != null) {
+                    previewSurfaceTexture?.setDefaultBufferSize(best.width, best.height)
+                } else {
+                    previewSurfaceTexture?.setDefaultBufferSize(resW, resH)
+                }
             } catch (e: Exception) {
                 // Some SurfaceTexture impls reject non-supported sizes; ignore.
             }
@@ -323,7 +334,10 @@ class CamEngine(
         try { camera = openCamera(cameraManager, cameraId, cameraHandler) } catch (e: Exception) { return }
 
         var targets = mutableListOf<Surface>()
-        if (showLiveSurface && previewSurface?.isValid == true) targets.add(previewSurface!!)
+        // Use a null check instead of Surface.isValid — Flutter's
+        // SurfaceTexture may report invalid before the first frame is
+        // rendered, which would permanently prevent preview from starting.
+        if (showLiveSurface && previewSurface != null) targets.add(previewSurface!!)
 
         if (streamFormat == SettingsManager.FORMAT_H264) {
             try {
