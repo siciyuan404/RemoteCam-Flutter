@@ -40,6 +40,20 @@ class CameraData {
   final int flashLevel;
   final int sensorOrientation;
 
+  // Advanced camera parameters
+  final int exposureMin;
+  final int exposureMax;
+  final double exposureStep;
+  final int exposureCompensation;
+  final List<int> availableWhiteBalanceModes;
+  final int whiteBalanceMode;
+  final List<int> availableFocusModes;
+  final int focusMode;
+  final List<int> availableSceneModes;
+  final int sceneMode;
+  final List<int> availableEffectModes;
+  final int effectMode;
+
   CameraData({
     required this.sensors,
     required this.sensorSelected,
@@ -54,6 +68,18 @@ class CameraData {
     required this.flashState,
     required this.flashLevel,
     required this.sensorOrientation,
+    this.exposureMin = 0,
+    this.exposureMax = 0,
+    this.exposureStep = 1.0,
+    this.exposureCompensation = 0,
+    this.availableWhiteBalanceModes = const [],
+    this.whiteBalanceMode = 1,
+    this.availableFocusModes = const [],
+    this.focusMode = 1,
+    this.availableSceneModes = const [],
+    this.sceneMode = 0,
+    this.availableEffectModes = const [],
+    this.effectMode = 0,
   });
 
   factory CameraData.fromMap(Map m) => CameraData(
@@ -70,6 +96,18 @@ class CameraData {
     flashState: m['flashState'] as bool,
     flashLevel: m['flashLevel'] as int,
     sensorOrientation: m['sensorOrientation'] as int,
+    exposureMin: (m['exposureMin'] as num?)?.toInt() ?? 0,
+    exposureMax: (m['exposureMax'] as num?)?.toInt() ?? 0,
+    exposureStep: (m['exposureStep'] as num?)?.toDouble() ?? 1.0,
+    exposureCompensation: (m['exposureCompensation'] as num?)?.toInt() ?? 0,
+    availableWhiteBalanceModes: ((m['availableWhiteBalanceModes'] as List?) ?? []).map((e) => (e as num).toInt()).toList(),
+    whiteBalanceMode: (m['whiteBalanceMode'] as num?)?.toInt() ?? 1,
+    availableFocusModes: ((m['availableFocusModes'] as List?) ?? []).map((e) => (e as num).toInt()).toList(),
+    focusMode: (m['focusMode'] as num?)?.toInt() ?? 1,
+    availableSceneModes: ((m['availableSceneModes'] as List?) ?? []).map((e) => (e as num).toInt()).toList(),
+    sceneMode: (m['sceneMode'] as num?)?.toInt() ?? 0,
+    availableEffectModes: ((m['availableEffectModes'] as List?) ?? []).map((e) => (e as num).toInt()).toList(),
+    effectMode: (m['effectMode'] as num?)?.toInt() ?? 0,
   );
 }
 
@@ -161,6 +199,12 @@ class RemoteCamChannel {
 
   // Camera
   static Future<void> switchToNextCamera() => _method.invokeMethod('switchToNextCamera');
+  /// Switch directly to a camera with the requested lens facing (0=back, 1=front, 2=external).
+  /// Returns true if a switch actually occurred.
+  static Future<bool> switchToCameraByFacing(int facing) async {
+    final result = await _method.invokeMethod<bool>('switchToCameraByFacing', {'facing': facing});
+    return result ?? false;
+  }
 
   // Stream format / H.264
   static Future<void> setStreamFormat(int format) =>
@@ -181,6 +225,18 @@ class RemoteCamChannel {
     _method.invokeMethod('setStabilizationOff', {'off': off});
   static Future<void> setZoomSmoothingDelay(int delay) =>
     _method.invokeMethod('setZoomSmoothingDelay', {'delay': delay});
+
+  // Advanced camera parameters
+  static Future<void> setExposureCompensation(int value) =>
+    _method.invokeMethod('setExposureCompensation', {'value': value});
+  static Future<void> setWhiteBalanceMode(int mode) =>
+    _method.invokeMethod('setWhiteBalanceMode', {'mode': mode});
+  static Future<void> setFocusMode(int mode) =>
+    _method.invokeMethod('setFocusMode', {'mode': mode});
+  static Future<void> setSceneMode(int mode) =>
+    _method.invokeMethod('setSceneMode', {'mode': mode});
+  static Future<void> setEffectMode(int mode) =>
+    _method.invokeMethod('setEffectMode', {'mode': mode});
 
   // HTTP
   static Future<void> setHttpPort(int port) =>

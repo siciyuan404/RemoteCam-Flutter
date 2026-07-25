@@ -240,6 +240,8 @@ class _CameraScreenState extends State<CameraScreen> {
                       if (camData != null) ...[
                         _buildParametersGroup(l, camData, viewState),
                         const SizedBox(height: 24),
+                        _buildAdvancedParametersGroup(l, camData),
+                        const SizedBox(height: 24),
                       ],
                       _buildInformationGroup(l, appState),
                     ],
@@ -266,21 +268,39 @@ class _CameraScreenState extends State<CameraScreen> {
   }
 
   /// Floating camera switch button overlay on preview (top-right corner).
-  /// Cycles through all available cameras, with a clear front/back icon.
+  /// Toggles directly between front (lensFacing=1) and back (lensFacing=0)
+  /// cameras in real-time. Falls back to cycling if a direct switch isn't
+  /// possible (e.g. device has only one facing).
   Widget _buildFloatingCameraSwitch(CameraData camData, ViewState viewState) {
     final currentSensor = camData.sensors.firstWhere(
       (s) => s.cameraId == camData.sensorSelected.cameraId,
       orElse: () => camData.sensors.first,
     );
     final isFront = currentSensor.lensFacing == 1;
+    // Determine if a camera with the opposite facing exists, to decide
+    // whether to switch by facing (preferred) or fall back to cycling.
+    final hasOpposite = camData.sensors.any((s) =>
+        s.lensFacing != currentSensor.lensFacing);
     return Material(
       color: Colors.black.withValues(alpha: 0.4),
       shape: const CircleBorder(),
       child: InkWell(
         customBorder: const CircleBorder(),
         onTap: () async {
-          // Cycle to next camera (handles both multi-back and front+back setups)
-          await RemoteCamChannel.switchToNextCamera();
+          if (hasOpposite) {
+            // 0=Back, 1=Front: jump straight to the opposite facing.
+            final targetFacing = isFront ? 0 : 1;
+            final switched =
+                await RemoteCamChannel.switchToCameraByFacing(targetFacing);
+            if (!switched) {
+              // No switch happened (e.g. already on the only camera of that
+              // facing) — fall back to cycling for multi-camera setups.
+              await RemoteCamChannel.switchToNextCamera();
+            }
+          } else {
+            // Only one facing available — cycle through cameras of that facing.
+            await RemoteCamChannel.switchToNextCamera();
+          }
         },
         child: Padding(
           padding: const EdgeInsets.all(10),
@@ -673,6 +693,165 @@ class _CameraScreenState extends State<CameraScreen> {
     }
 
     return SettingsGroup(title: l.cam_parameters, children: children);
+  }
+
+  /// Display labels for camera2 CONTROL_AWB_MODE_* constants.
+  static const _whiteBalanceLabels = <int, String>{
+    0: 'Off',
+    1: 'Auto',
+    2: 'Incandescent',
+    3: 'Fluorescent',
+    4: 'Warm Fluorescent',
+    5: 'Daylight',
+    6: 'Cloudy Daylight',
+    7: 'Twilight',
+    8: 'Shade',
+  };
+
+  /// Display labels for camera2 CONTROL_AF_MODE_* constants.
+  static const _focusModeLabels = <int, String>{
+    0: 'Off',
+    1: 'Auto',
+    2: 'Macro',
+    3: 'Continuous (Picture)',
+    4: 'Continuous (Video)',
+    5: 'Extended DOF',
+  };
+
+  /// Display labels for camera2 CONTROL_SCENE_MODE_* constants.
+  static const _sceneModeLabels = <int, String>{
+    0: 'Disabled',
+    1: 'Face Priority',
+    2: 'Action',
+    3: 'Portrait',
+    4: 'Landscape',
+    5: 'Night',
+    6: 'Night Portrait',
+    7: 'Theatre',
+    8: 'Beach',
+    9: 'Snow',
+    10: 'Sunset',
+    11: 'Steady Photo',
+    12: 'Fireworks',
+    13: 'Sports',
+    14: 'Party',
+    15: 'Candlelight',
+    16: 'Barcode',
+    17: 'HDR',
+    18: 'Backlight',
+    19: 'Flowers',
+    20: 'AR',
+  };
+
+  /// Display labels for camera2 CONTROL_EFFECT_MODE_* constants.
+  static const _effectModeLabels = <int, String>{
+    0: 'Off',
+    1: 'Mono',
+    2: 'Negative',
+    3: 'Solarize',
+    4: 'Sepia',
+    5: 'Posterize',
+    6: 'Whiteboard',
+    7: 'Blackboard',
+    8: 'Aqua',
+  };
+
+  Widget _buildAdvancedParametersGroup(AppLocalizations l, CameraData camData) {
+    final children = <Widget>[];
+
+    // Exposure compensation slider (only if the sensor supports a non-zero range)
+    if (camData.exposureMax > camData.exposureMin) {
+      final range = camData.exposureMax - camData.exposureMin;
+      children.add(SettingsIntegerSliderItem(
+        icon: Icons.exposure,
+        title: 'Exposure',
+        value: camData.exposureCompensation.clamp(camData.exposureMin, camData.exposureMax),
+        min: camData.exposureMin,
+        max: camData.exposureMax,
+        divisions: range > 0 ? range : 1,
+        onReset: () async {
+          await RemoteCamChannel.setExposureCompensation(0);
+        },
+        onChanged: (v) async {
+          await RemoteCamChannel.setExposureCompensation(v);
+        },
+      ));
+    }
+
+    // White balance dropdown
+    if (camData.availableWhiteBalanceModes.length >= 2) {
+      final opts = camData.availableWhiteBalanceModes;
+      final sel = opts.contains(camData.whiteBalanceMode)
+          ? camData.whiteBalanceMode
+          : opts.first;
+      children.add(SettingsDropdownItem<int>(
+        icon: Icons.wb_sunny,
+        title: 'White Balance',
+        selected: sel,
+        options: opts,
+        labelBuilder: (m) => _whiteBalanceLabels[m] ?? 'Mode $m',
+        onChanged: (m) async {
+          await RemoteCamChannel.setWhiteBalanceMode(m);
+        },
+      ));
+    }
+
+    // Focus mode dropdown
+    if (camData.availableFocusModes.length >= 2) {
+      final opts = camData.availableFocusModes;
+      final sel = opts.contains(camData.focusMode)
+          ? camData.focusMode
+          : opts.first;
+      children.add(SettingsDropdownItem<int>(
+        icon: Icons.center_focus_strong,
+        title: 'Focus Mode',
+        selected: sel,
+        options: opts,
+        labelBuilder: (m) => _focusModeLabels[m] ?? 'Mode $m',
+        onChanged: (m) async {
+          await RemoteCamChannel.setFocusMode(m);
+        },
+      ));
+    }
+
+    // Scene mode dropdown
+    if (camData.availableSceneModes.length >= 2) {
+      final opts = camData.availableSceneModes;
+      final sel = opts.contains(camData.sceneMode)
+          ? camData.sceneMode
+          : opts.first;
+      children.add(SettingsDropdownItem<int>(
+        icon: Icons.auto_awesome,
+        title: 'Scene Mode',
+        selected: sel,
+        options: opts,
+        labelBuilder: (m) => _sceneModeLabels[m] ?? 'Mode $m',
+        onChanged: (m) async {
+          await RemoteCamChannel.setSceneMode(m);
+        },
+      ));
+    }
+
+    // Color effect dropdown
+    if (camData.availableEffectModes.length >= 2) {
+      final opts = camData.availableEffectModes;
+      final sel = opts.contains(camData.effectMode)
+          ? camData.effectMode
+          : opts.first;
+      children.add(SettingsDropdownItem<int>(
+        icon: Icons.palette,
+        title: 'Color Effect',
+        selected: sel,
+        options: opts,
+        labelBuilder: (m) => _effectModeLabels[m] ?? 'Mode $m',
+        onChanged: (m) async {
+          await RemoteCamChannel.setEffectMode(m);
+        },
+      ));
+    }
+
+    if (children.isEmpty) return const SizedBox.shrink();
+    return SettingsGroup(title: 'Advanced', children: children);
   }
 
   Widget _buildInformationGroup(AppLocalizations l, AppState appState) {

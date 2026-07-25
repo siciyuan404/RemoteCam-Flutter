@@ -94,12 +94,24 @@ class RemoteCamPlugin(
                     val entry = renderer.createSurfaceTexture()
                     textureEntry = entry
                     val surfaceTexture: SurfaceTexture = entry.surfaceTexture()
+                    // Set an initial default buffer size so the camera framework
+                    // can configure the preview session. The engine will update
+                    // this with the actual resolution once the camera is opened.
+                    try {
+                        surfaceTexture.setDefaultBufferSize(1280, 720)
+                    } catch (e: Exception) {
+                        // Some implementations may reject the size; ignore.
+                    }
                     val surface = Surface(surfaceTexture)
-                    service?.engine?.previewSurface = surface
+                    val engine = service?.engine
+                    engine?.previewSurface = surface
+                    engine?.previewSurfaceTexture = surfaceTexture
                     result.success(entry.id())
                 }
                 "releasePreviewTexture" -> {
-                    service?.engine?.previewSurface = null
+                    val engine = service?.engine
+                    engine?.previewSurface = null
+                    engine?.previewSurfaceTexture = null
                     textureEntry?.release()
                     textureEntry = null
                     result.success(null)
@@ -214,6 +226,11 @@ class RemoteCamPlugin(
 
                 // --- Camera ---
                 "switchToNextCamera" -> { service?.engine?.switchToNextCamera(); result.success(null) }
+                "switchToCameraByFacing" -> {
+                    val facing = (call.argument<Number>("facing") ?: 0).toInt()
+                    val switched = service?.engine?.switchToCameraByFacing(facing) ?: false
+                    result.success(switched)
+                }
 
                 // --- Stream format / H.264 ---
                 "setStreamFormat" -> {
@@ -256,6 +273,33 @@ class RemoteCamPlugin(
                 "setZoomSmoothingDelay" -> {
                     val d = (call.argument<Number>("delay") ?: 0).toInt()
                     service?.engine?.setZoomSmoothingDelay(d)
+                    result.success(null)
+                }
+
+                // --- Advanced camera parameters ---
+                "setExposureCompensation" -> {
+                    val v = (call.argument<Number>("value") ?: 0).toInt()
+                    service?.engine?.setExposureCompensation(v)
+                    result.success(null)
+                }
+                "setWhiteBalanceMode" -> {
+                    val m = (call.argument<Number>("mode") ?: SettingsManager.WB_AUTO).toInt()
+                    service?.engine?.setWhiteBalanceMode(m)
+                    result.success(null)
+                }
+                "setFocusMode" -> {
+                    val m = (call.argument<Number>("mode") ?: SettingsManager.AF_AUTO).toInt()
+                    service?.engine?.setFocusMode(m)
+                    result.success(null)
+                }
+                "setSceneMode" -> {
+                    val m = (call.argument<Number>("mode") ?: SettingsManager.SCENE_DISABLED).toInt()
+                    service?.engine?.setSceneMode(m)
+                    result.success(null)
+                }
+                "setEffectMode" -> {
+                    val m = (call.argument<Number>("mode") ?: SettingsManager.EFFECT_OFF).toInt()
+                    service?.engine?.setEffectMode(m)
                     result.success(null)
                 }
 
@@ -349,7 +393,12 @@ class RemoteCamPlugin(
             "allow_reconnects" to prefs.getBoolean("allow_reconnects", true),
             "zoom_smoothing_delay" to prefs.getInt("zoom_smoothing_delay", SettingsManager.SMOOTH_DELAY_NONE),
             "http_port" to prefs.getInt("http_port", SettingsManager.DEFAULT_PORT),
-            "stream_format" to prefs.getInt("stream_format", SettingsManager.FORMAT_MJPEG)
+            "stream_format" to prefs.getInt("stream_format", SettingsManager.FORMAT_MJPEG),
+            "exposure_compensation" to prefs.getInt("exposure_compensation", 0),
+            "white_balance_mode" to prefs.getInt("white_balance_mode", SettingsManager.WB_AUTO),
+            "focus_mode" to prefs.getInt("focus_mode", SettingsManager.AF_AUTO),
+            "scene_mode" to prefs.getInt("scene_mode", SettingsManager.SCENE_DISABLED),
+            "effect_mode" to prefs.getInt("effect_mode", SettingsManager.EFFECT_OFF)
         )
     }
 

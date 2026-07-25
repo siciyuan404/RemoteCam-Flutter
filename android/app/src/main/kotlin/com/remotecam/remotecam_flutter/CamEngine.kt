@@ -88,6 +88,25 @@ class CamEngine(
     private lateinit var sizes: List<Size>
     private var sensorOrientation: Int = 0
 
+    // --- New camera parameters ---
+    // Exposure compensation
+    private var exposureMin: Int = 0
+    private var exposureMax: Int = 0
+    private var exposureStep: Float = 1.0f
+    private var exposureCompensation: Int = SettingsManager.loadExposureCompensation(context)
+    // White balance
+    private var availableWhiteBalanceModes: IntArray = intArrayOf()
+    private var whiteBalanceMode: Int = SettingsManager.loadWhiteBalanceMode(context)
+    // Focus mode
+    private var availableFocusModes: IntArray = intArrayOf()
+    private var focusMode: Int = SettingsManager.loadFocusMode(context)
+    // Scene mode
+    private var availableSceneModes: IntArray = intArrayOf()
+    private var sceneMode: Int = SettingsManager.loadSceneMode(context)
+    // Color effect
+    private var availableEffectModes: IntArray = intArrayOf()
+    private var effectMode: Int = SettingsManager.loadEffectMode(context)
+
     // --- Direct state fields (replacing ViewState) ---
     private val defaultCameraId = cameraList.firstOrNull()?.cameraId ?: "0"
     var preview: Boolean = true
@@ -107,6 +126,7 @@ class CamEngine(
     private val cameraScope = CoroutineScope(cameraHandler.asCoroutineDispatcher())
     private lateinit var camera: CameraDevice
     var previewSurface: Surface? = null
+    var previewSurfaceTexture: android.graphics.SurfaceTexture? = null
     private var session: CameraCaptureSession? = null
 
     private fun stopRunning() {
@@ -231,6 +251,40 @@ class CamEngine(
             availableNoiseReductionModes = characteristics.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES) ?: intArrayOf()
             availableOisModes = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: intArrayOf()
             availableEisModes = characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES) ?: intArrayOf()
+
+            // New parameters: exposure / WB / focus / scene / effect
+            val exposureRange = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+            exposureMin = exposureRange?.lower ?: 0
+            exposureMax = exposureRange?.upper ?: 0
+            val exposureStepRational = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
+            exposureStep = exposureStepRational?.floatValue() ?: 1.0f
+            availableWhiteBalanceModes = characteristics.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES) ?: intArrayOf()
+            availableFocusModes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
+            availableSceneModes = characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_SCENE_MODES) ?: intArrayOf()
+            availableEffectModes = characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_EFFECTS) ?: intArrayOf()
+
+            // Sanitize persisted values against the new sensor's capabilities.
+            // If the persisted value isn't supported, fall back to a sensible
+            // default that IS in the supported list (avoid leaving the field
+            // in a state that has no corresponding option in the UI).
+            if (exposureCompensation < exposureMin || exposureCompensation > exposureMax) exposureCompensation = 0
+            if (availableWhiteBalanceModes.isNotEmpty() && !availableWhiteBalanceModes.contains(whiteBalanceMode)) {
+                whiteBalanceMode = if (availableWhiteBalanceModes.contains(CameraCharacteristics.CONTROL_AWB_MODE_AUTO))
+                    CameraCharacteristics.CONTROL_AWB_MODE_AUTO else availableWhiteBalanceModes.first()
+            }
+            if (availableFocusModes.isNotEmpty() && !availableFocusModes.contains(focusMode)) {
+                focusMode = if (availableFocusModes.contains(CameraCharacteristics.CONTROL_AF_MODE_AUTO))
+                    CameraCharacteristics.CONTROL_AF_MODE_AUTO else availableFocusModes.first()
+            }
+            if (availableSceneModes.isNotEmpty() && !availableSceneModes.contains(sceneMode)) {
+                sceneMode = if (availableSceneModes.contains(CameraCharacteristics.CONTROL_SCENE_MODE_DISABLED))
+                    CameraCharacteristics.CONTROL_SCENE_MODE_DISABLED else availableSceneModes.first()
+            }
+            if (availableEffectModes.isNotEmpty() && !availableEffectModes.contains(effectMode)) {
+                effectMode = if (availableEffectModes.contains(CameraCharacteristics.CONTROL_EFFECT_MODE_OFF))
+                    CameraCharacteristics.CONTROL_EFFECT_MODE_OFF else availableEffectModes.first()
+            }
+
             activeArraySize = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)!!
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -252,6 +306,17 @@ class CamEngine(
 
         val showLiveSurface = preview && !insidePause && previewSurface != null
         isShowingPreview = showLiveSurface
+
+        // Update the SurfaceTexture's default buffer size to match the camera
+        // output resolution. Without this, the camera framework cannot deliver
+        // frames to the preview Surface and the Flutter Texture stays blank.
+        if (showLiveSurface) {
+            try {
+                previewSurfaceTexture?.setDefaultBufferSize(resW, resH)
+            } catch (e: Exception) {
+                // Some SurfaceTexture impls reject non-supported sizes; ignore.
+            }
+        }
 
         try { camera = openCamera(cameraManager, cameraId, cameraHandler) } catch (e: Exception) { return }
 
@@ -303,6 +368,11 @@ class CamEngine(
         applyStabilization(captureRequestBuilder!!)
         applyNoiseReduction(captureRequestBuilder!!)
         applyAntiFlicker(captureRequestBuilder!!)
+        applyExposure(captureRequestBuilder!!)
+        applyWhiteBalance(captureRequestBuilder!!)
+        applyFocus(captureRequestBuilder!!)
+        applySceneMode(captureRequestBuilder!!)
+        applyEffect(captureRequestBuilder!!)
         captureRequestBuilder!!.set(CaptureRequest.JPEG_QUALITY, quality.toByte())
 
         var lastTimeMjpeg = System.currentTimeMillis()
@@ -489,9 +559,48 @@ class CamEngine(
     private fun applyNoiseReduction(b: CaptureRequest.Builder) { val m = when(currentNoiseReductionMode) { SettingsManager.NR_OFF -> CaptureRequest.NOISE_REDUCTION_MODE_OFF; SettingsManager.NR_LOW -> CaptureRequest.NOISE_REDUCTION_MODE_FAST; SettingsManager.NR_HIGH -> CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY; else -> CaptureRequest.NOISE_REDUCTION_MODE_FAST }; if (availableNoiseReductionModes.contains(m)) b.set(CaptureRequest.NOISE_REDUCTION_MODE, m) }
     private fun applyAntiFlicker(b: CaptureRequest.Builder) { val m = when(currentAntiFlickerMode) { SettingsManager.ANTI_FLICKER_OFF -> CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_OFF; SettingsManager.ANTI_FLICKER_50HZ -> CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_50HZ; SettingsManager.ANTI_FLICKER_60HZ -> CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_60HZ; else -> CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO }; if (availableAntiFlickerModes.contains(m)) b.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, m) }
 
+    /** Exposure compensation: only valid when AE is in automatic mode. */
+    private fun applyExposure(b: CaptureRequest.Builder) {
+        if (exposureMin == 0 && exposureMax == 0) return
+        try { b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, exposureCompensation) } catch (e: Exception) {}
+    }
+
+    /** White balance mode (auto / incandescent / daylight / cloudy / ...). */
+    private fun applyWhiteBalance(b: CaptureRequest.Builder) {
+        if (availableWhiteBalanceModes.contains(whiteBalanceMode)) {
+            try { b.set(CaptureRequest.CONTROL_AWB_MODE, whiteBalanceMode) } catch (e: Exception) {}
+        }
+    }
+
+    /** Focus mode (auto / macro / continuous picture / continuous video / EDOF / off). */
+    private fun applyFocus(b: CaptureRequest.Builder) {
+        if (availableFocusModes.contains(focusMode)) {
+            try { b.set(CaptureRequest.CONTROL_AF_MODE, focusMode) } catch (e: Exception) {}
+        }
+    }
+
+    /** Scene mode: when set, puts the camera into USE_SCENE_MODE and overrides some auto settings. */
+    private fun applySceneMode(b: CaptureRequest.Builder) {
+        if (availableSceneModes.isEmpty()) return
+        val m = if (availableSceneModes.contains(sceneMode)) sceneMode else CaptureRequest.CONTROL_SCENE_MODE_DISABLED
+        try {
+            b.set(CaptureRequest.CONTROL_MODE, if (m == CaptureRequest.CONTROL_SCENE_MODE_DISABLED) CaptureRequest.CONTROL_MODE_AUTO else CaptureRequest.CONTROL_MODE_USE_SCENE_MODE)
+            b.set(CaptureRequest.CONTROL_SCENE_MODE, m)
+        } catch (e: Exception) {}
+    }
+
+    /** Color effect (mono / negative / sepia / solarize / ...). */
+    private fun applyEffect(b: CaptureRequest.Builder) {
+        if (availableEffectModes.contains(effectMode)) {
+            try { b.set(CaptureRequest.CONTROL_EFFECT_MODE, effectMode) } catch (e: Exception) {}
+        }
+    }
+
     fun updateRepeatingRequest() {
         if (session == null || captureRequestBuilder == null || !::camera.isInitialized || isShuttingDown) return
         applyFlash(captureRequestBuilder!!); applyNoiseReduction(captureRequestBuilder!!); applyAntiFlicker(captureRequestBuilder!!)
+        applyExposure(captureRequestBuilder!!); applyWhiteBalance(captureRequestBuilder!!); applyFocus(captureRequestBuilder!!)
+        applySceneMode(captureRequestBuilder!!); applyEffect(captureRequestBuilder!!)
         captureRequestBuilder!!.set(CaptureRequest.JPEG_QUALITY, quality.toByte())
         try { session?.setRepeatingRequest(captureRequestBuilder!!.build(), sessionCallback!!, cameraHandler) } catch (e: Exception) {}
     }
@@ -502,6 +611,19 @@ class CamEngine(
     fun setStabilizationOff(o: Boolean) { isStabilizationOff = o; SettingsManager.saveStabilizationOff(context, o); restart(false) }
     fun setZoomSmoothingDelay(d: Int) { currentSmoothingDelay = d; SettingsManager.saveZoomSmoothingDelay(context, d) }
 
+    /** Set exposure compensation; clamped to the sensor's supported range. */
+    fun setExposureCompensation(value: Int) {
+        if (exposureMin == 0 && exposureMax == 0) return
+        val v = value.coerceIn(exposureMin, exposureMax)
+        if (v == exposureCompensation) return
+        exposureCompensation = v; SettingsManager.saveExposureCompensation(context, v); updateRepeatingRequest(); updateView()
+    }
+
+    fun setWhiteBalanceMode(m: Int) { if (availableWhiteBalanceModes.contains(m)) { whiteBalanceMode = m; SettingsManager.saveWhiteBalanceMode(context, m); updateRepeatingRequest(); updateView() } }
+    fun setFocusMode(m: Int) { if (availableFocusModes.contains(m)) { focusMode = m; SettingsManager.saveFocusMode(context, m); updateRepeatingRequest(); updateView() } }
+    fun setSceneMode(m: Int) { if (availableSceneModes.isEmpty() || availableSceneModes.contains(m)) { sceneMode = m; SettingsManager.saveSceneMode(context, m); updateRepeatingRequest(); updateView() } }
+    fun setEffectMode(m: Int) { if (availableEffectModes.contains(m)) { effectMode = m; SettingsManager.saveEffectMode(context, m); updateRepeatingRequest(); updateView() } }
+
     fun switchToNextCamera() {
         val idx = cameraList.indexOfFirst { it.cameraId == cameraId }
         cameraId = cameraList[(idx + 1) % cameraList.size].cameraId
@@ -510,13 +632,41 @@ class CamEngine(
         currentZoomRatio = 1.0f; SettingsManager.saveZoomRatio(context, 1.0f); restart(true)
     }
 
+    /**
+     * Switch directly to the first camera with the requested lens facing.
+     * 0=Back, 1=Front, 2=External (mirrors CameraCharacteristics.LENS_FACING_*).
+     * If no camera with the requested facing exists, or the current camera
+     * already has that facing, returns false and does nothing.
+     */
+    fun switchToCameraByFacing(facing: Int): Boolean {
+        val current = cameraList.find { it.cameraId == cameraId }
+        if (current != null && current.lensFacing == facing) return false
+        val target = cameraList.firstOrNull { it.lensFacing == facing } ?: return false
+        if (target.cameraId == cameraId) return false
+        cameraId = target.cameraId
+        flash = false
+        resolutionIndex = null
+        currentZoomRatio = 1.0f; SettingsManager.saveZoomRatio(context, 1.0f)
+        restart(true)
+        return true
+    }
+
     fun toggleFlash() { flash = !flash; updateRepeatingRequest(); updateView() }
     fun toggleZoom() { animateZoom(if (currentZoomRatio in 0.9f..1.1f) 2.0f.coerceAtMost(maxZoom) else 1.0f) }
 
     fun updateView() {
         if (!::sizes.isInitialized || isShuttingDown) return
         val sensor = cameraList.find { it.cameraId == cameraId } ?: return
-        val data = Data(cameraList, sensor, sizes.map { ParcelableSize(it.width, it.height) }, resolutionIndex ?: (sizes.size - 1), currentZoomRatio, minZoom, maxZoom, hasFlash, maxFlashLevel, quality, flash, flashLevel, sensorOrientation)
+        val data = Data(
+            cameraList, sensor, sizes.map { ParcelableSize(it.width, it.height) },
+            resolutionIndex ?: (sizes.size - 1), currentZoomRatio, minZoom, maxZoom,
+            hasFlash, maxFlashLevel, quality, flash, flashLevel, sensorOrientation,
+            exposureMin, exposureMax, exposureStep, exposureCompensation,
+            availableWhiteBalanceModes, whiteBalanceMode,
+            availableFocusModes, focusMode,
+            availableSceneModes, sceneMode,
+            availableEffectModes, effectMode
+        )
         onDataUpdated?.invoke(data)
     }
 
@@ -546,7 +696,19 @@ class CamEngine(
         val quality: Int,
         val flashState: Boolean,
         val flashLevel: Int,
-        val sensorOrientation: Int
+        val sensorOrientation: Int,
+        val exposureMin: Int = 0,
+        val exposureMax: Int = 0,
+        val exposureStep: Float = 1.0f,
+        val exposureCompensation: Int = 0,
+        val availableWhiteBalanceModes: IntArray = intArrayOf(),
+        val whiteBalanceMode: Int = 1,
+        val availableFocusModes: IntArray = intArrayOf(),
+        val focusMode: Int = 1,
+        val availableSceneModes: IntArray = intArrayOf(),
+        val sceneMode: Int = 0,
+        val availableEffectModes: IntArray = intArrayOf(),
+        val effectMode: Int = 0
     ) {
         fun toMap() = mapOf(
             "sensors" to sensors.map { it.toMap() },
@@ -561,7 +723,19 @@ class CamEngine(
             "quality" to quality,
             "flashState" to flashState,
             "flashLevel" to flashLevel,
-            "sensorOrientation" to sensorOrientation
+            "sensorOrientation" to sensorOrientation,
+            "exposureMin" to exposureMin,
+            "exposureMax" to exposureMax,
+            "exposureStep" to exposureStep,
+            "exposureCompensation" to exposureCompensation,
+            "availableWhiteBalanceModes" to availableWhiteBalanceModes.toList(),
+            "whiteBalanceMode" to whiteBalanceMode,
+            "availableFocusModes" to availableFocusModes.toList(),
+            "focusMode" to focusMode,
+            "availableSceneModes" to availableSceneModes.toList(),
+            "sceneMode" to sceneMode,
+            "availableEffectModes" to availableEffectModes.toList(),
+            "effectMode" to effectMode
         )
     }
 

@@ -50,6 +50,18 @@ object SettingsManager {
     private const val KEY_H264_BITRATE = "h264_bitrate"
     private const val KEY_H264_MODE = "h264_mode"
 
+    private const val KEY_EXPOSURE_COMPENSATION = "exposure_compensation"
+    private const val KEY_WHITE_BALANCE_MODE = "white_balance_mode"
+    private const val KEY_FOCUS_MODE = "focus_mode"
+    private const val KEY_SCENE_MODE = "scene_mode"
+    private const val KEY_EFFECT_MODE = "effect_mode"
+
+    // Default values for new camera parameters (mirror CameraCharacteristics defaults).
+    const val WB_AUTO = 1        // Control_AWB_MODE_AUTO
+    const val AF_AUTO = 1        // Control_AF_MODE_AUTO
+    const val SCENE_DISABLED = 0 // Control_SCENE_MODE_DISABLED
+    const val EFFECT_OFF = 0     // Control_EFFECT_MODE_OFF
+
     const val THEME_AUTO = 0
     const val THEME_LIGHT = 1
     const val THEME_DARK = 2
@@ -167,4 +179,15 @@ object SettingsManager {
     fun loadH264Bitrate(context: Context) = getPrefs(context).getInt(KEY_H264_BITRATE, DEFAULT_H264_BITRATE)
     fun saveH264Mode(context: Context, mode: Int) = getPrefs(context).edit { putInt(KEY_H264_MODE, mode) }
     fun loadH264Mode(context: Context) = getPrefs(context).getInt(KEY_H264_MODE, H264_MODE_CBR)
+
+    fun saveExposureCompensation(context: Context, value: Int) = getPrefs(context).edit { putInt(KEY_EXPOSURE_COMPENSATION, value) }
+    fun loadExposureCompensation(context: Context) = getPrefs(context).getInt(KEY_EXPOSURE_COMPENSATION, 0)
+    fun saveWhiteBalanceMode(context: Context, mode: Int) = getPrefs(context).edit { putInt(KEY_WHITE_BALANCE_MODE, mode) }
+    fun loadWhiteBalanceMode(context: Context) = getPrefs(context).getInt(KEY_WHITE_BALANCE_MODE, WB_AUTO)
+    fun saveFocusMode(context: Context, mode: Int) = getPrefs(context).edit { putInt(KEY_FOCUS_MODE, mode) }
+    fun loadFocusMode(context: Context) = getPrefs(context).getInt(KEY_FOCUS_MODE, AF_AUTO)
+    fun saveSceneMode(context: Context, mode: Int) = getPrefs(context).edit { putInt(KEY_SCENE_MODE, mode) }
+    fun loadSceneMode(context: Context) = getPrefs(context).getInt(KEY_SCENE_MODE, SCENE_DISABLED)
+    fun saveEffectMode(context: Context, mode: Int) = getPrefs(context).edit { putInt(KEY_EFFECT_MODE, mode) }
+    fun loadEffectMode(context: Context) = getPrefs(context).getInt(KEY_EFFECT_MODE, EFFECT_OFF)
 }
