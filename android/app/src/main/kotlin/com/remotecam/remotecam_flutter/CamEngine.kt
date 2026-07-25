@@ -257,7 +257,9 @@ class CamEngine(
             exposureMin = exposureRange?.lower ?: 0
             exposureMax = exposureRange?.upper ?: 0
             val exposureStepRational = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
-            exposureStep = exposureStepRational?.floatValue() ?: 1.0f
+            // Rational extends Number; toFloat() resolves via Number. Use explicit
+            // Number.toFloat() to avoid Kotlin version resolution issues.
+            exposureStep = (exposureStepRational as? Number)?.toFloat() ?: 1.0f
             availableWhiteBalanceModes = characteristics.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES) ?: intArrayOf()
             availableFocusModes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
             availableSceneModes = characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_SCENE_MODES) ?: intArrayOf()
